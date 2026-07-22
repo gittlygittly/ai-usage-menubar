@@ -1,0 +1,7 @@
+# 构建产物
+AIUsageBar.app/
+AppIcon.icns
+AppIcon.iconset/
+icon_1024.png
+*.tmp
+.DS_Store
