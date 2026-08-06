@@ -33,6 +33,26 @@ func setLang(_ l: Lang) {
     UserDefaults.standard.set(l.rawValue, forKey: "AppLang")
 }
 
+// MARK: - 菜单栏显示哪几家(面板内始终显示全部)
+
+enum MenuBarPrefs {
+    static let key = "MenuBarProviders"
+
+    // 未设置过时默认全部显示
+    static func shown(all: [String]) -> Set<String> {
+        guard let saved = UserDefaults.standard.array(forKey: key) as? [String] else {
+            return Set(all)
+        }
+        return Set(saved)
+    }
+
+    static func toggle(_ name: String, all: [String]) {
+        var s = shown(all: all)
+        if s.contains(name) { s.remove(name) } else { s.insert(name) }
+        UserDefaults.standard.set(Array(s), forKey: key)
+    }
+}
+
 let kStrings: [String: [Lang: String]] = [
     "w5h": [.zh: "5 小时窗口", .en: "5-hour window", .es: "Ventana de 5 h"],
     "w24h": [.zh: "24 小时窗口", .en: "24-hour window", .es: "Ventana de 24 h"],
@@ -50,9 +70,11 @@ let kStrings: [String: [Lang: String]] = [
     "login_claude": [.zh: "登录 Claude", .en: "Sign in to Claude", .es: "Iniciar sesión en Claude"],
     "updated_fmt": [.zh: "更新于 %@", .en: "Updated %@", .es: "Actualizado %@"],
     "refreshing": [.zh: "刷新中…", .en: "Refreshing…", .es: "Actualizando…"],
-    "autostart": [.zh: "自启", .en: "Auto", .es: "Auto"],
     "autostart_tip": [.zh: "开机自启", .en: "Launch at login", .es: "Iniciar al arrancar"],
     "quit": [.zh: "退出", .en: "Quit", .es: "Salir"],
+    "settings": [.zh: "设置", .en: "Settings", .es: "Ajustes"],
+    "menubar_section": [.zh: "菜单栏显示", .en: "Show in menu bar", .es: "Mostrar en la barra"],
+    "language": [.zh: "语言", .en: "Language", .es: "Idioma"],
     "refresh_now": [.zh: "立即刷新", .en: "Refresh now", .es: "Actualizar"],
     "rate_limited": [.zh: "请求太频繁,稍后自动恢复", .en: "Rate limited, will recover shortly", .es: "Límite alcanzado, se recuperará pronto"],
     "api_error_fmt": [.zh: "接口错误 (HTTP %d)", .en: "API error (HTTP %d)", .es: "Error de API (HTTP %d)"],
@@ -571,6 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         effectView.maskImage = roundedMask(kCorner)
         panel.contentView = effectView
 
+        setUpLaunchAtLoginDefault()
         refresh(force: true)   // 启动时拉一次,之后只在点开面板时刷新
     }
 
@@ -607,9 +630,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    var allProviderNames: [String] { providers.map(\.name) }
+
     func updateTitle() {
+        let shown = MenuBarPrefs.shown(all: allProviderNames)
         var parts: [String] = []
-        for p in providers {
+        for p in providers where shown.contains(p.name) {
             if p.name == "Claude" && !Claude.loggedIn {
                 parts.append("\(p.symbol)–")
             } else if let w = p.windows.first {
@@ -618,7 +644,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 parts.append("\(p.symbol)!")
             }
         }
-        statusItem.button?.title = parts.isEmpty ? "✳ …" : parts.joined(separator: "  ")
+        statusItem.button?.title = parts.isEmpty ? "✳" : parts.joined(separator: "  ")
     }
 
     // MARK: 面板开关
@@ -672,7 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var blocks: [NSView] = []
         for (i, p) in providers.enumerated() {
             if i > 0 { blocks.append(separatorRow()) }
-            blocks.append(headerRow(p, showLangPicker: i == 0))
+            blocks.append(headerRow(p))
             if p.name == "Claude" && !Claude.loggedIn {
                 blocks.append(loginRow())
                 continue
@@ -695,7 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return root
     }
 
-    func headerRow(_ p: ProviderState, showLangPicker: Bool = false) -> NSView {
+    func headerRow(_ p: ProviderState) -> NSView {
         let v = FlippedView(frame: NSRect(x: 0, y: 0, width: kPanelWidth, height: 34))
         let name = label(p.name, size: 14, weight: .semibold)
         name.setFrameOrigin(NSPoint(x: 18, y: 8))
@@ -709,20 +735,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             badge.setFrameOrigin(NSPoint(x: 7, y: (16 - badge.frame.height) / 2))
             pill.addSubview(badge)
             v.addSubview(pill)
-        }
-        if showLangPicker {
-            // 语言下拉,放面板右上角
-            let pop = NSPopUpButton(frame: .zero, pullsDown: false)
-            pop.controlSize = .small
-            pop.font = .systemFont(ofSize: 11)
-            for l in Lang.allCases { pop.addItem(withTitle: l.display) }
-            pop.selectItem(at: Lang.allCases.firstIndex(of: currentLang) ?? 0)
-            pop.target = self
-            pop.action = #selector(langChanged(_:))
-            pop.sizeToFit()
-            pop.setFrameOrigin(NSPoint(x: kPanelWidth - 16 - pop.frame.width,
-                                       y: ((34 - pop.frame.height) / 2).rounded()))
-            v.addSubview(pop)
         }
         return v
     }
@@ -812,34 +824,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         s.setFrameOrigin(NSPoint(x: 18, y: (mid - s.frame.height / 2).rounded()))
         v.addSubview(s)
 
-        let quit = iconButton("power", #selector(quitApp), tip: L("quit"))
-        quit.setFrameOrigin(NSPoint(x: kPanelWidth - 18 - 26, y: (mid - quit.frame.height / 2).rounded()))
-        v.addSubview(quit)
-
         let refresh = iconButton("arrow.clockwise", #selector(refreshAll), tip: L("refresh_now"))
-        refresh.setFrameOrigin(NSPoint(x: quit.frame.minX - 32, y: (mid - refresh.frame.height / 2).rounded()))
+        refresh.setFrameOrigin(NSPoint(x: kPanelWidth - 18 - 26,
+                                       y: (mid - refresh.frame.height / 2).rounded()))
         v.addSubview(refresh)
 
-        let sw = NSSwitch()
-        sw.controlSize = .mini
-        sw.state = launchAgentInstalled() ? .on : .off
-        sw.target = self
-        sw.action = #selector(toggleLaunchAtLogin)
-        sw.sizeToFit()
-        sw.toolTip = L("autostart_tip")
-        sw.setFrameOrigin(NSPoint(x: refresh.frame.minX - 10 - sw.frame.width,
-                                  y: (mid - sw.frame.height / 2).rounded()))
-        v.addSubview(sw)
-
-        let swLabel = label(L("autostart"), size: 10, color: .tertiaryLabelColor)
-        swLabel.setFrameOrigin(NSPoint(x: sw.frame.minX - 4 - swLabel.frame.width,
-                                       y: (mid - swLabel.frame.height / 2).rounded()))
-        v.addSubview(swLabel)
+        let gear = iconButton("gearshape", #selector(showSettings(_:)), tip: L("settings"))
+        gear.setFrameOrigin(NSPoint(x: refresh.frame.minX - 32, y: (mid - gear.frame.height / 2).rounded()))
+        v.addSubview(gear)
         return v
     }
 
-    @objc func langChanged(_ sender: NSPopUpButton) {
-        setLang(Lang.allCases[sender.indexOfSelectedItem])
+    // 齿轮设置:菜单栏显示哪几家 · 语言 · 开机自启
+    @objc func showSettings(_ sender: NSButton) {
+        let menu = NSMenu()
+
+        let header = NSMenuItem(title: L("menubar_section"), action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+
+        let shown = MenuBarPrefs.shown(all: allProviderNames)
+        for p in providers {
+            let item = NSMenuItem(title: "    \(p.symbol)  \(p.name)",
+                                  action: #selector(toggleProviderInMenuBar(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = p.name
+            item.state = shown.contains(p.name) ? .on : .off
+            // 最后一项不允许取消,否则菜单栏会空掉
+            item.isEnabled = !(item.state == .on && shown.count == 1)
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        // 语言子菜单
+        let langItem = NSMenuItem(title: L("language"), action: nil, keyEquivalent: "")
+        let langMenu = NSMenu()
+        for l in Lang.allCases {
+            let li = NSMenuItem(title: l.display, action: #selector(langChanged(_:)), keyEquivalent: "")
+            li.target = self
+            li.representedObject = l.rawValue
+            li.state = (l == currentLang) ? .on : .off
+            langMenu.addItem(li)
+        }
+        langItem.submenu = langMenu
+        menu.addItem(langItem)
+
+        // 开机自启
+        let auto = NSMenuItem(title: L("autostart_tip"), action: #selector(toggleLaunchAtLogin),
+                              keyEquivalent: "")
+        auto.target = self
+        auto.state = launchAgentInstalled() ? .on : .off
+        menu.addItem(auto)
+
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: L("quit"), action: #selector(quitApp), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+
+        menu.popUp(positioning: nil,
+                   at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc func toggleProviderInMenuBar(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        MenuBarPrefs.toggle(name, all: allProviderNames)
+        updateTitle()
+    }
+
+    @objc func langChanged(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let l = Lang(rawValue: raw) else { return }
+        setLang(l)
         relayoutIfVisible()
         updateTitle()
     }
@@ -884,16 +939,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func launchAgentInstalled() -> Bool { FileManager.default.fileExists(atPath: agentPlistPath) }
 
+    func installLaunchAgent() {
+        let exe = Bundle.main.executablePath ?? CommandLine.arguments[0]
+        let plist: [String: Any] = ["Label": kAgentLabel, "ProgramArguments": [exe], "RunAtLoad": true]
+        let dir = (agentPlistPath as NSString).deletingLastPathComponent
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        (try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0))
+            .map { try? $0.write(to: URL(fileURLWithPath: agentPlistPath)) }
+    }
+
+    // 首次运行默认开启;之后完全尊重用户在设置里的选择
+    func setUpLaunchAtLoginDefault() {
+        let key = "AutoStartInitialized"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        if !launchAgentInstalled() { installLaunchAgent() }
+    }
+
     @objc func toggleLaunchAtLogin() {
         if launchAgentInstalled() {
             try? FileManager.default.removeItem(atPath: agentPlistPath)
         } else {
-            let exe = Bundle.main.executablePath ?? CommandLine.arguments[0]
-            let plist: [String: Any] = ["Label": kAgentLabel, "ProgramArguments": [exe], "RunAtLoad": true]
-            let dir = (agentPlistPath as NSString).deletingLastPathComponent
-            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            (try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0))
-                .map { try? $0.write(to: URL(fileURLWithPath: agentPlistPath)) }
+            installLaunchAgent()
         }
     }
 }
