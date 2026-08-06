@@ -5,6 +5,8 @@ All notable changes to this project are documented here.
 ## [1.1.0] - 2026-08-06
 
 ### Added
+- **Prebuilt app is now attached to the release** as a zip, so you no longer need a Swift toolchain to run it. See the Gatekeeper note in the README — the app is unsigned, so the first launch needs right-click → Open.
+- **Universal binary** (arm64 + x86_64) — `build.sh` now builds for both architectures with `lipo`, so the app runs natively on Apple Silicon and Intel.
 - **Per-provider menu bar visibility** — choose which providers appear in the menu bar via the new settings menu. The panel always shows all providers regardless of this setting. At least one provider must stay selected so the menu bar item remains clickable.
 - **Settings menu (⚙️)** in the footer, consolidating all configuration in one place:
   - Menu bar visibility toggles per provider

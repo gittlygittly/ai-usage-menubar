@@ -21,7 +21,16 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-swiftc -O main.swift -o "$APP/Contents/MacOS/AIUsageBar"
+# 通用二进制(Apple Silicon + Intel),失败则退回本机架构
+BIN="$APP/Contents/MacOS/AIUsageBar"
+if swiftc -O -target arm64-apple-macos11  main.swift -o /tmp/aiub_arm64 2>/dev/null && \
+   swiftc -O -target x86_64-apple-macos11 main.swift -o /tmp/aiub_x86 2>/dev/null; then
+    lipo -create -output "$BIN" /tmp/aiub_arm64 /tmp/aiub_x86
+    rm -f /tmp/aiub_arm64 /tmp/aiub_x86
+else
+    echo "跨架构编译不可用,仅构建本机架构"
+    swiftc -O main.swift -o "$BIN"
+fi
 cp AppIcon.icns "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'

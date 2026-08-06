@@ -3,5 +3,6 @@ AIUsageBar.app/
 AppIcon.icns
 AppIcon.iconset/
 icon_1024.png
+*.zip
 *.tmp
 .DS_Store

@@ -4,7 +4,9 @@ A tiny macOS menu bar app that shows your remaining AI subscription quota (Claud
 
 macOS 菜单栏显示 AI 产品剩余额度的小工具。零依赖,纯 Swift,单文件。
 
-![icon](docs/icon.png)
+<img src="docs/icon.png" width="120" alt="icon">
+
+<img src="docs/panel.png" width="380" alt="panel screenshot">
 
 ## 功能 / Features
 
@@ -32,6 +34,18 @@ macOS 菜单栏显示 AI 产品剩余额度的小工具。零依赖,纯 Swift,�
 - token 过期自动续期;数据不出本机,只与官方 API 通信
 - Codex 未安装时自动隐藏
 
+## 下载 / Download
+
+到 [Releases](../../releases/latest) 下载 `AIUsageBar-vX.Y.Z.zip`,解压后把 `AIUsageBar.app` 拖进「应用程序」文件夹。通用二进制,Apple Silicon 与 Intel 都原生支持。
+
+⚠️ 本 App 没有经过 Apple 公证(notarization),首次打开会被 Gatekeeper 拦下并提示「无法打开」。这是未签名开源软件的正常现象,绕过方法:
+
+**右键点击** `AIUsageBar.app` → 选择「**打开**」→ 在弹窗里再点「**打开**」。只需一次,之后正常双击即可。
+
+(若右键仍被拦截,可在「系统设置 → 隐私与安全性」页面下方点「仍要打开」。)
+
+不放心预编译产物的话,直接从源码构建即可 —— 见下一节。
+
 ## 构建 & 运行 / Build & Run
 
 需要 Xcode(或 Command Line Tools)。
@@ -43,7 +57,7 @@ open AIUsageBar.app
 
 首次使用点面板里的「登录 Claude」,浏览器授权后自动完成。
 
-图标由 `gen_icon.swift` 程序化生成,首次构建时自动产出 `AppIcon.icns`。
+`build.sh` 会输出 arm64 + x86_64 的通用二进制;图标由 `gen_icon.swift` 程序化生成,首次构建时自动产出 `AppIcon.icns`。
 
 ## 项目结构 / Structure
 
