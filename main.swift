@@ -728,11 +728,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         v.addSubview(name)
         if !p.plan.isEmpty {
             let badge = label(p.plan.uppercased(), size: 9, weight: .bold, color: .secondaryLabelColor)
-            let pill = NSView(frame: NSRect(x: name.frame.maxX + 8, y: 10, width: badge.frame.width + 14, height: 16))
+            // 药丸与服务商名按中线对齐,而不是各自用固定 y
+            let pillH: CGFloat = 16
+            let pill = NSView(frame: NSRect(x: name.frame.maxX + 8,
+                                            y: (name.frame.midY - pillH / 2).rounded(),
+                                            width: badge.frame.width + 14, height: pillH))
             pill.wantsLayer = true
             pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
-            pill.layer?.cornerRadius = 8
-            badge.setFrameOrigin(NSPoint(x: 7, y: (16 - badge.frame.height) / 2))
+            pill.layer?.cornerRadius = pillH / 2
+            badge.setFrameOrigin(NSPoint(x: 7, y: ((pillH - badge.frame.height) / 2).rounded()))
             pill.addSubview(badge)
             v.addSubview(pill)
         }

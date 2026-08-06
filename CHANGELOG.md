@@ -3,6 +3,26 @@
 All notable changes to this project are documented here.
 本项目的所有重要变更都记录在此。
 
+## [1.1.1] - 2026-08-07
+
+### Changed / 变更
+
+- **New app icon.** The old icon borrowed Claude's starburst, which was inaccurate now that the app also covers Codex — and risked reading as an official Anthropic product. The new icon is a provider-neutral gauge arc representing remaining quota. `gen_icon.swift` also ships two alternate designs (`swift gen_icon.swift out.png 2|3`).
+  **新的 App 图标。** 旧图标沿用了 Claude 的星芒,但 App 现在也支持 Codex,这既不准确、也容易被误认为 Anthropic 官方出品。新图标改为服务商中立的弧形仪表,表示剩余额度。`gen_icon.swift` 里另附两套备选设计(`swift gen_icon.swift out.png 2|3`)。
+
+### Fixed / 修复
+
+- The plan badge (e.g. `PRO`) sat 1.5pt lower than the provider name beside it, because both used hardcoded y positions despite differing heights. The badge is now centered against the name's midline, so it stays aligned even if font sizes change.
+  套餐徽章(如 `PRO`)比旁边的服务商名低了 1.5pt —— 两者高度不同却都写死了 y 坐标。现在徽章按服务商名的中线居中,即使日后改字号也不会错位。
+
+- **Code signing could silently fail**, shipping an unsigned app. When the project lives in an iCloud-synced folder (Desktop/Documents), the sync service keeps re-adding `com.apple.FinderInfo` to the bundle, which `codesign` rejects. `build.sh` now assembles and signs in a temp directory, verifies the signature, and builds the release zip from there. This matters because **arm64 binaries must carry at least an ad-hoc signature or macOS refuses to run them** — an unsigned build would have been broken for every Apple Silicon user.
+  **代码签名可能静默失败**,导致发布未签名的 App。当项目位于 iCloud 同步目录(桌面/文稿)时,同步服务会不断给 bundle 重新添加 `com.apple.FinderInfo`,而 `codesign` 会因此拒绝签名。`build.sh` 现在改为在临时目录组装并签名、校验签名,并从那里打包发布 zip。这一点很关键:**arm64 二进制必须至少带 ad-hoc 签名,否则 macOS 会直接拒绝运行** —— 未签名的构建对所有 Apple Silicon 用户都是坏的。
+
+- `CFBundleShortVersionString` was stuck at `1.0`; the bundle now carries the real version.
+  `CFBundleShortVersionString` 一直停留在 `1.0`,现在会写入真实版本号。
+
+---
+
 ## [1.1.0] - 2026-08-06
 
 ### Added / 新增
