@@ -3,6 +3,32 @@
 All notable changes to this project are documented here.
 本项目的所有重要变更都记录在此。
 
+## [1.1.3] - 2026-12-26
+
+### Fixed / 修复
+
+- **Losing the network no longer signs you out of Claude.** Saved credentials are now deleted only when the server explicitly rejects them, not on connection or server errors.
+  **断网不再导致 Claude 被登出。** 只有服务器明确拒绝凭证时才会删除,网络或服务器故障不会。
+
+- The plan badge is rechecked hourly instead of only at sign-in, so it follows plan changes.
+  套餐徽章改为每小时确认一次(此前只在登录时读取),更换套餐后会随之更新。
+
+### Changed / 变更
+
+- **Redesigned panel.** Each limit is now a ring gauge matching the app icon, grouped into one card per provider. Resets within 24 hours show as a countdown, and a single refresh button covers everything.
+  **面板全新设计。** 每个限额改为与 App 图标同款的环形仪表,每家服务商一张卡片;24 小时内的重置显示为倒计时,刷新按钮合并为一个。
+
+- **The menu bar number stays current**: it refreshes every 10 minutes, on wake, and when the network comes back. It turns grey if it couldn't be updated for 30 minutes.
+  **菜单栏数字保持最新**:每 10 分钟、唤醒后、恢复联网后自动刷新;超过 30 分钟没更新成功时变灰。
+
+- **The menu bar shows the tightest limit** rather than always the 5-hour window. Hover to see which limit it is.
+  **菜单栏显示剩得最少的限额**,不再固定显示 5 小时窗口;鼠标悬停可看是哪一个。
+
+- **Much faster token stats.** Only newly added log lines are read; all periods share one index (`token-index.json`), built once on first run.
+  **Token 统计大幅提速。** 只读取日志新增的部分,各时段共用一份索引(`token-index.json`),仅首次运行时完整建立。
+
+---
+
 ## [1.1.2] - 2026-08-07
 
 ### Changed / 变更
