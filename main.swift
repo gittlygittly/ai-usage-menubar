@@ -64,16 +64,39 @@ let kStrings: [String: [Lang: String]] = [
     "used_fmt": [.zh: "已用 %d%%", .en: "%d%% used", .es: "%d%% usado"],
     "resets_today_fmt": [.zh: "今天 %@ 重置", .en: "resets today %@", .es: "reinicia hoy %@"],
     "resets_fmt": [.zh: "%@ 重置", .en: "resets %@", .es: "reinicia %@"],
+    "not_started": [.zh: "尚未开始计时", .en: "not started yet", .es: "aún sin iniciar"],
     "date_fmt": [.zh: "M月d日 HH:mm", .en: "MMM d, HH:mm", .es: "d MMM, HH:mm"],
     "locale_id": [.zh: "zh_CN", .en: "en_US", .es: "es_ES"],
     "loading": [.zh: "加载中…", .en: "Loading…", .es: "Cargando…"],
     "login_claude": [.zh: "登录 Claude", .en: "Sign in to Claude", .es: "Iniciar sesión en Claude"],
+    "login_claude_menu": [.zh: "登录 Claude…", .en: "Sign in to Claude…", .es: "Iniciar sesión en Claude…"],
+    "reauth_claude_menu": [.zh: "重新登录 Claude…", .en: "Re-authenticate Claude…", .es: "Reautenticar Claude…"],
     "updated_fmt": [.zh: "更新于 %@", .en: "Updated %@", .es: "Actualizado %@"],
     "refreshing": [.zh: "刷新中…", .en: "Refreshing…", .es: "Actualizando…"],
     "autostart_tip": [.zh: "开机自启", .en: "Launch at login", .es: "Iniciar al arrancar"],
     "quit": [.zh: "退出", .en: "Quit", .es: "Salir"],
     "settings": [.zh: "设置", .en: "Settings", .es: "Ajustes"],
-    "menubar_section": [.zh: "菜单栏显示", .en: "Show in menu bar", .es: "Mostrar en la barra"],
+    "menubar_section": [.zh: "显示服务商", .en: "Show providers", .es: "Mostrar servicios"],
+    "tokens_title": [.zh: "Token 用量", .en: "Token usage", .es: "Uso de tokens"],
+    "period_today": [.zh: "今天", .en: "Today", .es: "Hoy"],
+    "period_week": [.zh: "近 7 天", .en: "Last 7 days", .es: "Últimos 7 días"],
+    "period_month": [.zh: "近 30 天", .en: "Last 30 days", .es: "Últimos 30 días"],
+    "period_year": [.zh: "近一年", .en: "Last year", .es: "Último año"],
+    "tok_out": [.zh: "输出", .en: "output", .es: "salida"],
+    "tok_in": [.zh: "输入", .en: "input", .es: "entrada"],
+    "tok_cache": [.zh: "缓存", .en: "cache", .es: "caché"],
+    "tok_cache_w": [.zh: "缓存写入", .en: "cache write", .es: "escritura caché"],
+    "tok_cache_r": [.zh: "缓存读取", .en: "cache read", .es: "lectura caché"],
+    "chart_kind": [.zh: "图表类型", .en: "Chart type", .es: "Tipo de gráfico"],
+    "others": [.zh: "其他", .en: "Others", .es: "Otros"],
+    "tokens_none": [.zh: "该时段没有本地记录", .en: "No local records for this period", .es: "Sin registros locales en este periodo"],
+    "scan_interval": [.zh: "统计刷新频率", .en: "Stats refresh interval", .es: "Frecuencia de análisis"],
+    "iv_h4": [.zh: "每 4 小时", .en: "Every 4 hours", .es: "Cada 4 horas"],
+    "iv_h12": [.zh: "每 12 小时", .en: "Every 12 hours", .es: "Cada 12 horas"],
+    "iv_h24": [.zh: "每 24 小时", .en: "Every 24 hours", .es: "Cada 24 horas"],
+    "iv_h48": [.zh: "每 48 小时", .en: "Every 48 hours", .es: "Cada 48 horas"],
+    "iv_d7": [.zh: "每 7 天", .en: "Every 7 days", .es: "Cada 7 días"],
+    "scanned_fmt": [.zh: "更新于 %@", .en: "updated %@", .es: "actualizado %@"],
     "language": [.zh: "语言", .en: "Language", .es: "Idioma"],
     "refresh_now": [.zh: "立即刷新", .en: "Refresh now", .es: "Actualizar"],
     "rate_limited": [.zh: "请求太频繁,稍后自动恢复", .en: "Rate limited, will recover shortly", .es: "Límite alcanzado, se recuperará pronto"],
@@ -287,7 +310,15 @@ enum Claude {
                   let newAccess = json["access_token"] as? String
             else {
                 let msg = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                completion(nil, msg.contains("rate_limit") ? L("refresh_rl") : L("relogin"))
+                if msg.contains("rate_limit") {
+                    completion(nil, L("refresh_rl"))
+                } else {
+                    // refresh token 是真的失效了(不是限流),留着旧凭证只会让
+                    // loggedIn 一直判 true、登录按钮永远不出现——直接清掉,
+                    // 面板会自动切回"登录 Claude"的入口
+                    logout()
+                    completion(nil, L("relogin"))
+                }
                 return
             }
             store["accessToken"] = newAccess
@@ -437,6 +468,484 @@ enum Codex {
     }
 }
 
+// MARK: - 本周 Token 统计(读 Claude Code 本地会话日志,不联网)
+
+enum StatPeriod: String, CaseIterable {
+    case today, week, month, year
+
+    // 「今天」按本地自然日算(从今天 0 点起),其余按滚动天数
+    func cutoff(_ now: Date = Date()) -> Date {
+        switch self {
+        case .today: return Calendar.current.startOfDay(for: now)
+        case .week:  return now.addingTimeInterval(-7 * 86400)
+        case .month: return now.addingTimeInterval(-30 * 86400)
+        case .year:  return now.addingTimeInterval(-365 * 86400)
+        }
+    }
+    // 今天按小时分桶,其余按天
+    var bucketsByHour: Bool { self == .today }
+    var label: String { L("period_" + rawValue) }
+}
+
+var currentPeriod: StatPeriod = {
+    if let s = UserDefaults.standard.string(forKey: "StatPeriod"), let p = StatPeriod(rawValue: s) {
+        return p
+    }
+    return .week
+}()
+
+func setPeriod(_ p: StatPeriod) {
+    currentPeriod = p
+    UserDefaults.standard.set(p.rawValue, forKey: "StatPeriod")
+}
+
+// 扫描日志有成本,所以间隔可配;默认每 24 小时一次
+enum ScanInterval: String, CaseIterable {
+    case h4, h12, h24, h48, d7
+    var seconds: TimeInterval {
+        switch self {
+        case .h4:  return 4 * 3600
+        case .h12: return 12 * 3600
+        case .h24: return 24 * 3600
+        case .h48: return 48 * 3600
+        case .d7:  return 7 * 24 * 3600
+        }
+    }
+    var label: String { L("iv_" + rawValue) }
+}
+
+var currentScanInterval: ScanInterval = {
+    if let s = UserDefaults.standard.string(forKey: "ScanInterval"),
+       let i = ScanInterval(rawValue: s) { return i }
+    return .h24
+}()
+
+func setScanInterval(_ i: ScanInterval) {
+    currentScanInterval = i
+    UserDefaults.standard.set(i.rawValue, forKey: "ScanInterval")
+}
+
+enum TokenStats {
+    struct Totals {
+        var input = 0, output = 0, cacheCreate = 0, cacheRead = 0
+        var daily: [String: Int] = [:]      // "yyyy-MM-dd" → 当天 token 总量
+        var byProject: [String: Int] = [:]  // 项目名 → token 总量
+        var total: Int { input + output + cacheCreate + cacheRead }
+        var isEmpty: Bool { total == 0 }
+    }
+
+    static private let root = NSHomeDirectory() + "/.claude/projects"
+
+    // 日志目录的指纹:最新修改时间 + 文件总大小。
+    // 只要没有新的会话写入,指纹不变,就完全不必重扫(21 个文件取属性 ≈ 1ms)。
+    private static func fingerprint() -> String {
+        let fm = FileManager.default
+        guard let files = fm.enumerator(atPath: root) else { return "none" }
+        var latest: TimeInterval = 0
+        var bytes = 0
+        for case let rel as String in files where rel.hasSuffix(".jsonl") {
+            guard let a = try? fm.attributesOfItem(atPath: root + "/" + rel) else { continue }
+            if let m = a[.modificationDate] as? Date { latest = max(latest, m.timeIntervalSince1970) }
+            bytes += (a[.size] as? NSNumber)?.intValue ?? 0
+        }
+        return "\(Int(latest))-\(bytes)"
+    }
+
+    // v2:分桶从 UTC 改为本地时间,旧缓存的键不再兼容,换 key 直接作废
+    private static func defaultsKey(_ p: StatPeriod) -> String { "TokenStats2_" + p.rawValue }
+
+    private struct Entry { let totals: Totals; let fingerprint: String; let scannedAt: Date; let cutoffDay: String }
+
+    private static let dayKeyFmt: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    private static func todayKey() -> String { dayKeyFmt.string(from: Date()) }
+
+    private static func load(_ p: StatPeriod) -> Entry? {
+        guard let d = UserDefaults.standard.dictionary(forKey: defaultsKey(p)),
+              let fp = d["fp"] as? String,
+              let at = (d["at"] as? NSNumber)?.doubleValue else { return nil }
+        var t = Totals()
+        t.input = (d["in"] as? NSNumber)?.intValue ?? 0
+        t.output = (d["out"] as? NSNumber)?.intValue ?? 0
+        t.cacheCreate = (d["cc"] as? NSNumber)?.intValue ?? 0
+        t.cacheRead = (d["cr"] as? NSNumber)?.intValue ?? 0
+        t.daily = (d["daily"] as? [String: Int]) ?? [:]
+        t.byProject = (d["proj"] as? [String: Int]) ?? [:]
+        // 旧缓存(升级前写入的)没有这个字段,当作"过期"处理,自然触发重扫
+        let cutoffDay = (d["day"] as? String) ?? ""
+        return Entry(totals: t, fingerprint: fp, scannedAt: Date(timeIntervalSince1970: at), cutoffDay: cutoffDay)
+    }
+
+    private static func save(_ e: Entry, _ p: StatPeriod) {
+        UserDefaults.standard.set([
+            "in": e.totals.input, "out": e.totals.output,
+            "cc": e.totals.cacheCreate, "cr": e.totals.cacheRead,
+            "daily": e.totals.daily, "proj": e.totals.byProject,
+            "fp": e.fingerprint, "at": e.scannedAt.timeIntervalSince1970, "day": e.cutoffDay,
+        ] as [String: Any], forKey: defaultsKey(p))
+    }
+
+    static func lastScan(_ p: StatPeriod) -> Date? { load(p)?.scannedAt }
+
+    /// force = true 时立即重扫(手动点 ↻ 或切换时段);
+    /// 否则距上次扫描不足设定间隔就直接用缓存,连磁盘都不碰。
+    static func totals(_ period: StatPeriod, force: Bool = false,
+                       completion: @escaping (Totals) -> Void) {
+        let existing = load(period)
+        let today = todayKey()
+        // "今天"这个时段的统计口径在午夜会整体跳变(昨天的"今天"和今天的"今天"
+        // 是两码事),所以缓存是不是同一个自然日算的,比"过了多久"更重要——
+        // 哪怕间隔设的是 7 天,跨天了也必须重扫,否则午夜后会一直显示昨天存的
+        // (甚至是当天还没有数据时存的空)结果。
+        let dayCrossed = period == .today && existing?.cutoffDay != today
+
+        if !force, !dayCrossed, let e = existing,
+           Date().timeIntervalSince(e.scannedAt) < currentScanInterval.seconds {
+            completion(e.totals); return
+        }
+        DispatchQueue.global(qos: .utility).async {
+            let fp = fingerprint()
+            // 间隔到了,但日志压根没变 —— 跳过 47MB 的读取,只把时间戳往后推
+            // (跨天时即使指纹没变,统计窗口也已经换了,必须老老实实重扫)
+            if !dayCrossed, let e = existing, e.fingerprint == fp {
+                let renewed = Entry(totals: e.totals, fingerprint: fp, scannedAt: Date(), cutoffDay: today)
+                DispatchQueue.main.async {
+                    save(renewed, period)
+                    completion(e.totals)
+                }
+                return
+            }
+            let t = scan(period: period)
+            DispatchQueue.main.async {
+                save(Entry(totals: t, fingerprint: fp, scannedAt: Date(), cutoffDay: today), period)
+                completion(t)
+            }
+        }
+    }
+
+    // 日志可能有几十 MB,全部转成 Swift String 再逐行处理会慢一个数量级,
+    // 所以在字节层面切行、先做子串预筛,只对候选行做 JSON 解析。
+    private static func scan(period: StatPeriod) -> Totals {
+        var t = Totals()
+        let root = NSHomeDirectory() + "/.claude/projects"
+        let fm = FileManager.default
+        guard let files = fm.enumerator(atPath: root) else { return t }
+        let cutoffDate = period.cutoff()
+
+        // 日志里的时间戳是定长 UTC ISO 串,按字典序比较即可先做粗筛,
+        // 省掉绝大多数行的日期解析
+        let utc = DateFormatter()
+        utc.locale = Locale(identifier: "en_US_POSIX")
+        utc.timeZone = TimeZone(identifier: "UTC")
+        utc.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        let cutoffStr = utc.string(from: cutoffDate)
+
+        // 分桶必须用本地时间:直接截取 UTC 串的前 10 位,在非零时区会把
+        // 数据算到错误的日期上(例如 UTC+12 时,本地一整个上午都算作前一天)
+        let localKey = DateFormatter()
+        localKey.locale = Locale(identifier: "en_US_POSIX")
+        localKey.dateFormat = period.bucketsByHour ? "HH" : "yyyy-MM-dd"
+
+        let needle = Data("\"usage\"".utf8)
+        let newline = UInt8(0x0A)
+        var seen = Set<String>()
+
+        for case let rel as String in files where rel.hasSuffix(".jsonl") {
+            let path = root + "/" + rel
+            // 整个文件都早于窗口就跳过,省下大量 IO
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let mod = attrs[.modificationDate] as? Date, mod < cutoffDate { continue }
+            guard let data = fm.contents(atPath: path) else { continue }
+
+            var start = data.startIndex
+            while start < data.endIndex {
+                let end = data[start...].firstIndex(of: newline) ?? data.endIndex
+                defer { start = end < data.endIndex ? data.index(after: end) : data.endIndex }
+                guard end > start else { continue }
+                let line = data[start..<end]
+                guard line.range(of: needle) != nil else { continue }
+                guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                      let ts = obj["timestamp"] as? String, ts >= cutoffStr,
+                      let msg = obj["message"] as? [String: Any],
+                      let usage = msg["usage"] as? [String: Any]
+                else { continue }
+                // 同一条回复可能多次落盘,按消息 id 去重
+                if let id = msg["id"] as? String {
+                    if seen.contains(id) { continue }
+                    seen.insert(id)
+                }
+                func v(_ k: String) -> Int { (usage[k] as? NSNumber)?.intValue ?? 0 }
+                let i = v("input_tokens"), o = v("output_tokens")
+                let cc = v("cache_creation_input_tokens"), cr = v("cache_read_input_tokens")
+                t.input += i; t.output += o; t.cacheCreate += cc; t.cacheRead += cr
+                let sum = i + o + cc + cr
+                if let d = utc.date(from: String(ts.prefix(19))) {
+                    t.daily[localKey.string(from: d), default: 0] += sum
+                }
+                // cwd 里是完整路径,只取最后一段作为项目名(不暴露上级目录)
+                if let cwd = obj["cwd"] as? String {
+                    let name = (cwd as NSString).lastPathComponent
+                    if !name.isEmpty { t.byProject[name, default: 0] += sum }
+                }
+            }
+        }
+        return t
+    }
+}
+
+// 把按天累计的数据整理成图表用的序列:
+// 近 7 天 / 近 30 天 → 每天一根;近一年 → 每月一根
+func tokenSeries(_ daily: [String: Int], period: StatPeriod) -> [(label: String, value: Int)] {
+    let cal = Calendar.current
+    let df = DateFormatter()
+    df.locale = Locale(identifier: "en_US_POSIX")
+
+    // 今天:按小时铺满到当前这一小时
+    if period == .today {
+        let nowHour = cal.component(.hour, from: Date())
+        return (0...nowHour).map { h in
+            let key = String(format: "%02d", h)
+            return (h % 3 == 0 ? "\(h)" : "", daily[key] ?? 0)
+        }
+    }
+
+    df.timeZone = TimeZone.current
+
+    if period == .year {
+        df.dateFormat = "yyyy-MM"
+        var monthly: [String: Int] = [:]  // daily 的键已是本地日期
+        for (day, v) in daily { monthly[String(day.prefix(7)), default: 0] += v }
+        return (0..<12).reversed().compactMap { back in
+            guard let d = cal.date(byAdding: .month, value: -back, to: Date()) else { return nil }
+            let key = df.string(from: d)
+            let short = DateFormatter()
+            short.locale = Locale(identifier: L("locale_id"))
+            short.dateFormat = "M"
+            return (short.string(from: d), monthly[key] ?? 0)
+        }
+    }
+
+    df.dateFormat = "yyyy-MM-dd"
+    let days = period == .week ? 7 : 30
+    return (0..<days).reversed().compactMap { back in
+        guard let d = cal.date(byAdding: .day, value: -back, to: Date()) else { return nil }
+        let short = DateFormatter()
+        short.locale = Locale(identifier: L("locale_id"))
+        short.dateFormat = "d"
+        return (short.string(from: d), daily[df.string(from: d)] ?? 0)
+    }
+}
+
+enum ChartKind: String, CaseIterable {
+    case bar, line, pie
+    var symbol: String {
+        switch self {
+        case .bar:  return "chart.bar.fill"
+        case .line: return "chart.xyaxis.line"
+        case .pie:  return "chart.pie.fill"
+        }
+    }
+}
+
+var currentChart: ChartKind = {
+    if let s = UserDefaults.standard.string(forKey: "ChartKind"),
+       let k = ChartKind(rawValue: s) { return k }
+    return .bar
+}()
+
+func setChart(_ k: ChartKind) {
+    currentChart = k
+    UserDefaults.standard.set(k.rawValue, forKey: "ChartKind")
+}
+
+// 饼图配色,深浅色下都能分辨
+func compositionColors() -> [NSColor] {
+    [dynColor(NSColor(srgbRed: 0.20, green: 0.47, blue: 0.90, alpha: 1),
+              NSColor(srgbRed: 0.45, green: 0.68, blue: 1.00, alpha: 1)),
+     dynColor(NSColor(srgbRed: 0.11, green: 0.63, blue: 0.58, alpha: 1),
+              NSColor(srgbRed: 0.36, green: 0.83, blue: 0.76, alpha: 1)),
+     dynColor(NSColor(srgbRed: 0.55, green: 0.35, blue: 0.83, alpha: 1),
+              NSColor(srgbRed: 0.76, green: 0.60, blue: 0.98, alpha: 1)),
+     dynColor(NSColor(srgbRed: 0.90, green: 0.55, blue: 0.15, alpha: 1),
+              NSColor(srgbRed: 1.00, green: 0.74, blue: 0.36, alpha: 1)),
+     dynColor(NSColor(srgbRed: 0.83, green: 0.33, blue: 0.45, alpha: 1),
+              NSColor(srgbRed: 0.98, green: 0.55, blue: 0.66, alpha: 1)),
+     dynColor(NSColor(srgbRed: 0.55, green: 0.60, blue: 0.70, alpha: 1),
+              NSColor(srgbRed: 0.62, green: 0.68, blue: 0.78, alpha: 1))]
+}
+
+// 饼图展示各项目的占比:输出/输入/缓存的构成几乎恒定(缓存读取占 97%),
+// 看不出信息;按项目拆分才知道额度花在哪儿了。
+func projectSlices(_ t: TokenStats.Totals, maxSlices: Int = 5) -> [(String, Int)] {
+    let sorted = t.byProject.sorted { $0.value > $1.value }
+    guard sorted.count > maxSlices else { return sorted.map { ($0.key, $0.value) } }
+    var out = sorted.prefix(maxSlices).map { ($0.key, $0.value) }
+    let rest = sorted.dropFirst(maxSlices).reduce(0) { $0 + $1.value }
+    if rest > 0 { out.append((L("others"), rest)) }
+    return out
+}
+
+// 三合一图表:柱状/折线看趋势,饼图看构成
+final class ChartView: NSView {
+    var kind: ChartKind = .bar
+    var series: [(label: String, value: Int)] = []
+    var totals: TokenStats.Totals?
+    var showEveryNthLabel = 1
+
+    private let labelH: CGFloat = 12
+
+    override func draw(_ dirtyRect: NSRect) {
+        switch kind {
+        case .bar:  drawBars()
+        case .line: drawLine()
+        case .pie:  drawPie()
+        }
+    }
+
+    private func xLabels(slotWidth: CGFloat, gap: CGFloat) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular),
+            .foregroundColor: NSColor.tertiaryLabelColor,
+        ]
+        for (i, p) in series.enumerated() {
+            guard i % showEveryNthLabel == 0 || i == series.count - 1 else { continue }
+            let s = p.label as NSString
+            let sz = s.size(withAttributes: attrs)
+            guard sz.width <= slotWidth + gap * 2 else { continue }
+            // 首尾标签会顶出画布,夹一下边界
+            let raw = CGFloat(i) * (slotWidth + gap) + (slotWidth - sz.width) / 2
+            let x = min(max(raw, 0), bounds.width - sz.width)
+            s.draw(at: NSPoint(x: x, y: 0), withAttributes: attrs)
+        }
+    }
+
+    // 柱状图:最高的一根用强调色,其余淡一档;零值画一条底线表示"当天没用"
+    private func drawBars() {
+        guard !series.isEmpty else { return }
+        let chartH = bounds.height - labelH
+        let maxV = max(series.map(\.value).max() ?? 0, 1)
+        let n = CGFloat(series.count)
+        let gap: CGFloat = n > 12 ? 1.5 : 4
+        let bw = (bounds.width - gap * (n - 1)) / n
+        let accent = NSColor.controlAccentColor
+
+        for (i, p) in series.enumerated() {
+            let x = CGFloat(i) * (bw + gap)
+            let isMax = p.value == maxV && p.value > 0
+            let h = p.value > 0 ? max(CGFloat(p.value) / CGFloat(maxV) * (chartH - 2), 2) : 1.5
+            (p.value > 0 ? accent.withAlphaComponent(isMax ? 1.0 : 0.45)
+                         : NSColor.labelColor.withAlphaComponent(0.15)).setFill()
+            let r = min(bw / 2, 2.5)
+            NSBezierPath(roundedRect: NSRect(x: x, y: labelH, width: bw, height: h),
+                         xRadius: r, yRadius: r).fill()
+        }
+        xLabels(slotWidth: bw, gap: gap)
+    }
+
+    // 折线图:面积填充 + 折线 + 端点,最高点标一个实心点
+    private func drawLine() {
+        guard series.count > 1 else { drawBars(); return }
+        let chartH = bounds.height - labelH
+        let maxV = max(series.map(\.value).max() ?? 0, 1)
+        let n = CGFloat(series.count)
+        let step = bounds.width / max(n - 1, 1)
+        let accent = NSColor.controlAccentColor
+
+        func pt(_ i: Int) -> NSPoint {
+            NSPoint(x: CGFloat(i) * step,
+                    y: labelH + 1 + CGFloat(series[i].value) / CGFloat(maxV) * (chartH - 4))
+        }
+        let area = NSBezierPath()
+        area.move(to: NSPoint(x: 0, y: labelH))
+        for i in series.indices { area.line(to: pt(i)) }
+        area.line(to: NSPoint(x: bounds.width, y: labelH))
+        area.close()
+        accent.withAlphaComponent(0.16).setFill()
+        area.fill()
+
+        let line = NSBezierPath()
+        line.move(to: pt(0))
+        for i in series.indices.dropFirst() { line.line(to: pt(i)) }
+        line.lineWidth = 1.6
+        line.lineJoinStyle = .round
+        accent.setStroke()
+        line.stroke()
+
+        if let maxIdx = series.firstIndex(where: { $0.value == maxV }), maxV > 0 {
+            let c = pt(maxIdx)
+            accent.setFill()
+            NSBezierPath(ovalIn: NSRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)).fill()
+        }
+        xLabels(slotWidth: step, gap: 0)
+    }
+
+    // 饼图(环形):左边圆环,右边图例
+    private func drawPie() {
+        guard let t = totals, t.total > 0 else { return }
+        let parts = projectSlices(t)
+        guard !parts.isEmpty else { return }
+        let grand = max(parts.reduce(0) { $0 + $1.1 }, 1)
+        let colors = compositionColors()
+        let r = min(bounds.height, 62) / 2 - 2
+        let c = NSPoint(x: r + 2, y: bounds.height / 2)
+
+        // 画成圆环:每一段是"外弧 + 内弧"围成的扇环,
+        // 这样中间天然是空的,不必再去挖洞(挖洞在半透明面板上会露出底色)
+        let rIn = r * 0.58
+        var angle: CGFloat = 90
+        for (i, p) in parts.enumerated() where p.1 > 0 {
+            let sweep = CGFloat(p.1) / CGFloat(grand) * 360
+            let path = NSBezierPath()
+            path.appendArc(withCenter: c, radius: r, startAngle: angle,
+                           endAngle: angle - sweep, clockwise: true)
+            path.appendArc(withCenter: c, radius: rIn, startAngle: angle - sweep,
+                           endAngle: angle, clockwise: false)
+            path.close()
+            colors[i % colors.count].setFill()
+            path.fill()
+            angle -= sweep
+        }
+
+        // 图例
+        let font = NSFont.systemFont(ofSize: 10)
+        let numFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        var y = bounds.height - 13
+        let legendX = c.x + r + 14
+        for (i, p) in parts.enumerated() {
+            guard p.1 > 0 else { continue }
+            colors[i % colors.count].setFill()
+            NSBezierPath(roundedRect: NSRect(x: legendX, y: y + 2.5, width: 7, height: 7),
+                         xRadius: 2, yRadius: 2).fill()
+            let pct = Int((Double(p.1) / Double(grand) * 100).rounded())
+            let s = "\(fmtTokens(p.1))  \(pct)%" as NSString
+            let sz = s.size(withAttributes: [.font: numFont])
+            s.draw(at: NSPoint(x: bounds.width - sz.width, y: y),
+                   withAttributes: [.font: numFont, .foregroundColor: NSColor.labelColor])
+            // 项目名放在色块和数字之间,过长就截断,避免压到右侧数字
+            let nameMax = bounds.width - sz.width - (legendX + 12) - 8
+            var nm = p.0
+            var ns = (nm as NSString).size(withAttributes: [.font: font])
+            while ns.width > nameMax && nm.count > 4 {
+                nm = String(nm.prefix(nm.count - 2)) + "…"
+                ns = (nm as NSString).size(withAttributes: [.font: font])
+            }
+            (nm as NSString).draw(at: NSPoint(x: legendX + 12, y: y),
+                                  withAttributes: [.font: font,
+                                                   .foregroundColor: NSColor.secondaryLabelColor])
+            y -= 14
+        }
+    }
+}
+
+func fmtTokens(_ n: Int) -> String {
+    if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1e6) }
+    if n >= 10_000 { return String(format: "%.0fK", Double(n) / 1e3) }
+    if n >= 1_000 { return String(format: "%.1fK", Double(n) / 1e3) }
+    return "\(n)"
+}
+
 // MARK: - 本地 OAuth 回调服务器 (localhost:54545)
 
 final class CallbackServer {
@@ -485,8 +994,8 @@ let kPanelWidth: CGFloat = 360
 let kCorner: CGFloat = 22
 
 func remainColor(_ remaining: Double) -> NSColor {
-    if remaining >= 50 { return .systemGreen }
-    if remaining >= 20 { return .systemOrange }
+    if remaining >= 40 { return .systemGreen }
+    if remaining >= 10 { return .systemOrange }
     return .systemRed
 }
 
@@ -505,6 +1014,44 @@ final class BarView: NSView {
         let c = remainColor(remaining)
         (NSGradient(colors: [c.blended(withFraction: 0.3, of: .white) ?? c, c]))?
             .draw(in: path, angle: -90)
+    }
+}
+
+// 随深浅色模式切换的颜色
+func dynColor(_ light: NSColor, _ dark: NSColor) -> NSColor {
+    NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
+}
+
+// 套餐徽章配色:等级越高越"贵" —— 免费灰 · Plus 银蓝 · Pro 金 · 顶级紫
+func planStyle(_ plan: String) -> (fg: NSColor, bg: NSColor) {
+    switch plan.lowercased() {
+    case "max", "team", "business", "enterprise":
+        return (dynColor(NSColor(srgbRed: 0.44, green: 0.22, blue: 0.72, alpha: 1),
+                         NSColor(srgbRed: 0.79, green: 0.65, blue: 1.00, alpha: 1)),
+                dynColor(NSColor(srgbRed: 0.44, green: 0.22, blue: 0.72, alpha: 0.13),
+                         NSColor(srgbRed: 0.79, green: 0.65, blue: 1.00, alpha: 0.20)))
+    case "pro":
+        return (dynColor(NSColor(srgbRed: 0.62, green: 0.45, blue: 0.00, alpha: 1),
+                         NSColor(srgbRed: 0.99, green: 0.81, blue: 0.35, alpha: 1)),
+                dynColor(NSColor(srgbRed: 0.85, green: 0.63, blue: 0.05, alpha: 0.18),
+                         NSColor(srgbRed: 0.99, green: 0.81, blue: 0.35, alpha: 0.20)))
+    case "plus":
+        return (dynColor(NSColor(srgbRed: 0.28, green: 0.40, blue: 0.53, alpha: 1),
+                         NSColor(srgbRed: 0.72, green: 0.82, blue: 0.93, alpha: 1)),
+                dynColor(NSColor(srgbRed: 0.28, green: 0.40, blue: 0.53, alpha: 0.13),
+                         NSColor(srgbRed: 0.72, green: 0.82, blue: 0.93, alpha: 0.18)))
+    default:   // free 及未知套餐
+        return (.secondaryLabelColor, NSColor.labelColor.withAlphaComponent(0.10))
+    }
+}
+
+// 徽章底色用绘制而非 layer,保证深浅色切换时能正确解析动态颜色
+final class PillView: NSView {
+    var color: NSColor = .clear
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        let r = bounds.height / 2
+        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
     }
 }
 
@@ -561,6 +1108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     var providers: [ProviderState] = []
     var fetching = false
+    var tokenTotals: TokenStats.Totals?
+    var tokenScanning = false
     var panel: GlassPanel!
     var effectView: NSVisualEffectView!
     var clickMonitor: Any?
@@ -603,8 +1152,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // force=false 时,4 分钟内拉过的数据直接用缓存,避免触发限流 (429)
     func refresh(force: Bool) {
+        // token 统计是纯本地读取,不受限流影响,单独走一条路
+        TokenStats.totals(currentPeriod, force: force) { [weak self] t in
+            self?.tokenTotals = t
+            self?.relayoutIfVisible()
+        }
         guard !fetching else { return }
-        let stale = providers.filter { p in
+        // 只请求当前显示的服务商,隐藏的不必浪费一次网络调用
+        let stale = visibleProviders.filter { p in
             force || p.updatedAt == nil || Date().timeIntervalSince(p.updatedAt!) > 240
         }
         guard !stale.isEmpty else { return }
@@ -632,19 +1187,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     var allProviderNames: [String] { providers.map(\.name) }
 
+    // 菜单栏文字与面板同色:绿 ≥40% · 橙黄 ≥10% · 红 <10%
     func updateTitle() {
-        let shown = MenuBarPrefs.shown(all: allProviderNames)
-        var parts: [String] = []
-        for p in providers where shown.contains(p.name) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        let out = NSMutableAttributedString()
+        for p in visibleProviders {
+            var text = ""
+            var color = NSColor.labelColor
             if p.name == "Claude" && !Claude.loggedIn {
-                parts.append("\(p.symbol)–")
+                text = "\(p.symbol)–"
+                color = .secondaryLabelColor
             } else if let w = p.windows.first {
-                parts.append("\(p.symbol)\(Int(w.remaining.rounded()))%")
+                text = "\(p.symbol)\(Int(w.remaining.rounded()))%"
+                color = remainColor(w.remaining)
             } else if p.error != nil {
-                parts.append("\(p.symbol)!")
+                text = "\(p.symbol)!"
+                color = .systemOrange
             }
+            guard !text.isEmpty else { continue }
+            if out.length > 0 {
+                out.append(NSAttributedString(string: "  ", attributes: [.font: font]))
+            }
+            out.append(NSAttributedString(string: text,
+                                          attributes: [.font: font, .foregroundColor: color]))
         }
-        statusItem.button?.title = parts.isEmpty ? "✳" : parts.joined(separator: "  ")
+        if out.length == 0 {
+            out.append(NSAttributedString(string: "✳",
+                                          attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+        }
+        statusItem.button?.attributedTitle = out
     }
 
     // MARK: 面板开关
@@ -694,11 +1265,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 面板内容
 
+    // 设置里关掉的服务商,菜单栏和面板都不再出现
+    var visibleProviders: [ProviderState] {
+        let shown = MenuBarPrefs.shown(all: allProviderNames)
+        return providers.filter { shown.contains($0.name) }
+    }
+
     func buildContent() -> NSView {
         var blocks: [NSView] = []
-        for (i, p) in providers.enumerated() {
+        for (i, p) in visibleProviders.enumerated() {
             if i > 0 { blocks.append(separatorRow()) }
-            blocks.append(headerRow(p))
+            blocks.append(headerRow(p, showRefresh: i == 0))
             if p.name == "Claude" && !Claude.loggedIn {
                 blocks.append(loginRow())
                 continue
@@ -707,6 +1284,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for w in p.windows { blocks.append(usageRow(w)) }
             if let err = p.error { blocks.append(infoRow("⚠️ \(err)", color: .systemOrange)) }
         }
+        if !blocks.isEmpty { blocks.append(separatorRow()) }
+        blocks.append(tokenRow())
         blocks.append(footerRow())
 
         let topPad: CGFloat = 12, bottomPad: CGFloat = 6
@@ -721,21 +1300,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return root
     }
 
-    func headerRow(_ p: ProviderState) -> NSView {
+    // 「更新时间 + 刷新按钮」的统一右上角组件,额度区和 token 区共用同一套坐标
+    func addStatusCluster(to v: NSView, midY: CGFloat, status: String,
+                          action: Selector, enabled: Bool) {
+        let r = iconButton("arrow.clockwise", action, tip: L("refresh_now"))
+        r.isEnabled = enabled
+        r.setFrameOrigin(NSPoint(x: kPanelWidth - 16 - r.frame.width,
+                                 y: (midY - r.frame.height / 2).rounded()))
+        v.addSubview(r)
+        guard !status.isEmpty else { return }
+        let s = label(status, size: 10, color: .tertiaryLabelColor, mono: true)
+        s.setFrameOrigin(NSPoint(x: r.frame.minX - 6 - s.frame.width,
+                                 y: (midY - s.frame.height / 2).rounded()))
+        v.addSubview(s)
+    }
+
+    func headerRow(_ p: ProviderState, showRefresh: Bool = false) -> NSView {
         let v = FlippedView(frame: NSRect(x: 0, y: 0, width: kPanelWidth, height: 34))
         let name = label(p.name, size: 14, weight: .semibold)
         name.setFrameOrigin(NSPoint(x: 18, y: 8))
         v.addSubview(name)
+        if showRefresh {
+            var status = ""
+            if fetching { status = L("refreshing") }
+            else if let t = providers.compactMap(\.updatedAt).max() {
+                let f = DateFormatter(); f.dateFormat = "HH:mm"
+                status = String(format: L("updated_fmt"), f.string(from: t))
+            }
+            addStatusCluster(to: v, midY: name.frame.midY, status: status,
+                             action: #selector(refreshAll), enabled: !fetching)
+        }
         if !p.plan.isEmpty {
-            let badge = label(p.plan.uppercased(), size: 9, weight: .bold, color: .secondaryLabelColor)
+            let style = planStyle(p.plan)
+            let badge = label(p.plan.uppercased(), size: 9, weight: .bold, color: style.fg)
             // 药丸与服务商名按中线对齐,而不是各自用固定 y
             let pillH: CGFloat = 16
-            let pill = NSView(frame: NSRect(x: name.frame.maxX + 8,
-                                            y: (name.frame.midY - pillH / 2).rounded(),
-                                            width: badge.frame.width + 14, height: pillH))
-            pill.wantsLayer = true
-            pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
-            pill.layer?.cornerRadius = pillH / 2
+            let pill = PillView(frame: NSRect(x: name.frame.maxX + 8,
+                                              y: (name.frame.midY - pillH / 2).rounded(),
+                                              width: badge.frame.width + 14, height: pillH))
+            pill.color = style.bg
             badge.setFrameOrigin(NSPoint(x: 7, y: ((pillH - badge.frame.height) / 2).rounded()))
             pill.addSubview(badge)
             v.addSubview(pill)
@@ -769,11 +1372,149 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 f.dateFormat = L("date_fmt")
                 caption += " · " + String(format: L("resets_fmt"), f.string(from: d))
             }
+        } else if w.utilization == 0 {
+            // API 对完全没有用量的窗口不会返回 resets_at(还没开始计时),
+            // 不是我们漏解析了——显式说明,不然这一行看着像信息缺失
+            caption += " · " + L("not_started")
         }
         let cap = label(caption, size: 11, color: .secondaryLabelColor, mono: true)
         cap.setFrameOrigin(NSPoint(x: 18, y: 41))
         v.addSubview(cap)
         return v
+    }
+
+    // token 用量:时段下拉 + 总量 + 输出/输入/缓存分项
+    func tokenRow() -> NSView {
+        let v = FlippedView(frame: NSRect(x: 0, y: 0, width: kPanelWidth, height: 46))
+
+        // 区块标题,和上方服务商标题同级,把面板明确分成两部分
+        let title = label(L("tokens_title"), size: 14, weight: .semibold)
+        title.setFrameOrigin(NSPoint(x: 18, y: 8))
+        v.addSubview(title)
+
+        // 更新时间 + 重扫按钮,与右上角额度那组完全对齐
+        var scanStatus = ""
+        if tokenScanning { scanStatus = L("refreshing") }
+        else if let at = TokenStats.lastScan(currentPeriod) {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: L("locale_id"))
+            f.dateFormat = Calendar.current.isDateInToday(at) ? "HH:mm" : L("date_fmt")
+            scanStatus = String(format: L("updated_fmt"), f.string(from: at))
+        }
+        addStatusCluster(to: v, midY: title.frame.midY, status: scanStatus,
+                         action: #selector(rescanTokens), enabled: !tokenScanning)
+
+        // 第二行:时段下拉 + 图表类型 + 总量
+        let ctrlY: CGFloat = 42
+        let pop = NSPopUpButton(frame: .zero, pullsDown: false)
+        pop.controlSize = .small
+        pop.font = .systemFont(ofSize: 11)
+        pop.isBordered = false
+        for p in StatPeriod.allCases { pop.addItem(withTitle: p.label) }
+        pop.selectItem(at: StatPeriod.allCases.firstIndex(of: currentPeriod) ?? 0)
+        pop.target = self
+        pop.action = #selector(periodChanged(_:))
+        pop.sizeToFit()
+        pop.setFrameOrigin(NSPoint(x: 13, y: (ctrlY - pop.frame.height / 2).rounded()))
+        v.addSubview(pop)
+
+        let seg = NSSegmentedControl()
+        seg.segmentCount = ChartKind.allCases.count
+        seg.segmentStyle = .texturedRounded
+        seg.controlSize = .small
+        seg.trackingMode = .selectOne
+        for (i, k) in ChartKind.allCases.enumerated() {
+            seg.setImage(NSImage(systemSymbolName: k.symbol, accessibilityDescription: k.rawValue),
+                         forSegment: i)
+            seg.setWidth(26, forSegment: i)
+        }
+        seg.selectedSegment = ChartKind.allCases.firstIndex(of: currentChart) ?? 0
+        seg.target = self
+        seg.action = #selector(chartKindChanged(_:))
+        seg.toolTip = L("chart_kind")
+        seg.sizeToFit()
+        seg.setFrameOrigin(NSPoint(x: pop.frame.maxX + 4, y: (ctrlY - seg.frame.height / 2).rounded()))
+        v.addSubview(seg)
+
+        guard let t = tokenTotals, !tokenScanning else {
+            let l = label(L("loading"), size: 11, color: .tertiaryLabelColor)
+            l.setFrameOrigin(NSPoint(x: 18, y: 62))
+            v.addSubview(l)
+            v.setFrameSize(NSSize(width: kPanelWidth, height: 86))
+            return v
+        }
+        if t.isEmpty {
+            let l = label(L("tokens_none"), size: 11, color: .tertiaryLabelColor)
+            l.setFrameOrigin(NSPoint(x: 18, y: 62))
+            v.addSubview(l)
+            v.setFrameSize(NSSize(width: kPanelWidth, height: 86))
+            return v
+        }
+
+        let total = label(fmtTokens(t.total), size: 14, weight: .semibold, mono: true)
+        total.setFrameOrigin(NSPoint(x: kPanelWidth - 18 - total.frame.width,
+                                     y: (ctrlY - total.frame.height / 2).rounded()))
+        v.addSubview(total)
+
+        // 第三行:分项摘要
+        let capY: CGFloat = 62
+        let parts = "\(L("tok_out")) \(fmtTokens(t.output)) · \(L("tok_in")) \(fmtTokens(t.input))"
+                  + " · \(L("tok_cache")) \(fmtTokens(t.cacheCreate + t.cacheRead))"
+        let cap = label(parts, size: 11, color: .secondaryLabelColor, mono: true)
+        cap.setFrameOrigin(NSPoint(x: 18, y: capY))
+        v.addSubview(cap)
+
+        // 图表(饼图按图例条数撑高)
+        let chartY = capY + 20
+        let chartH: CGFloat = currentChart == .pie
+            ? max(64, CGFloat(projectSlices(t).count) * 14 + 8) : 52
+        let chart = ChartView(frame: NSRect(x: 18, y: chartY, width: kPanelWidth - 36, height: chartH))
+        chart.kind = currentChart
+        chart.series = tokenSeries(t.daily, period: currentPeriod)
+        chart.totals = t
+        chart.showEveryNthLabel = currentPeriod == .today ? 1
+            : (chart.series.count > 20 ? 5 : (chart.series.count > 12 ? 2 : 1))
+        v.addSubview(chart)
+
+        v.setFrameSize(NSSize(width: kPanelWidth, height: chartY + chartH + 8))
+        return v
+    }
+
+    @objc func chartKindChanged(_ sender: NSSegmentedControl) {
+        setChart(ChartKind.allCases[sender.selectedSegment])
+        relayoutIfVisible()
+    }
+
+    @objc func rescanTokens() {
+        guard !tokenScanning else { return }
+        tokenScanning = true
+        relayoutIfVisible()
+        TokenStats.totals(currentPeriod, force: true) { [weak self] t in
+            self?.tokenScanning = false
+            self?.tokenTotals = t
+            self?.relayoutIfVisible()
+        }
+    }
+
+    @objc func scanIntervalChanged(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let i = ScanInterval(rawValue: raw) else { return }
+        setScanInterval(i)
+        // 缩短间隔后可能立刻就"过期"了,按新设置重新判断一次
+        TokenStats.totals(currentPeriod) { [weak self] t in
+            self?.tokenTotals = t
+            self?.relayoutIfVisible()
+        }
+    }
+
+    @objc func periodChanged(_ sender: NSPopUpButton) {
+        setPeriod(StatPeriod.allCases[sender.indexOfSelectedItem])
+        tokenTotals = nil          // 先显示"加载中",拿到新数据再刷新
+        relayoutIfVisible()
+        TokenStats.totals(currentPeriod) { [weak self] t in
+            self?.tokenTotals = t
+            self?.relayoutIfVisible()
+        }
     }
 
     func infoRow(_ text: String, color: NSColor = .secondaryLabelColor) -> NSView {
@@ -813,28 +1554,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return b
     }
 
+    // 刷新与更新时间都已移到面板右上角,底栏只留设置
     func footerRow() -> NSView {
-        let v = FlippedView(frame: NSRect(x: 0, y: 0, width: kPanelWidth, height: 46))
+        let v = FlippedView(frame: NSRect(x: 0, y: 0, width: kPanelWidth, height: 38))
         v.addSubview(HairlineView(frame: NSRect(x: 18, y: 0, width: kPanelWidth - 36, height: 1)))
-
-        var status = ""
-        if fetching { status = L("refreshing") }
-        else if let t = providers.compactMap(\.updatedAt).max() {
-            let f = DateFormatter(); f.dateFormat = "HH:mm"
-            status = String(format: L("updated_fmt"), f.string(from: t))
-        }
-        let mid: CGFloat = 23.5   // 底栏统一中线,所有控件按各自高度居中
-        let s = label(status, size: 11, color: .tertiaryLabelColor, mono: true)
-        s.setFrameOrigin(NSPoint(x: 18, y: (mid - s.frame.height / 2).rounded()))
-        v.addSubview(s)
-
-        let refresh = iconButton("arrow.clockwise", #selector(refreshAll), tip: L("refresh_now"))
-        refresh.setFrameOrigin(NSPoint(x: kPanelWidth - 18 - 26,
-                                       y: (mid - refresh.frame.height / 2).rounded()))
-        v.addSubview(refresh)
-
+        let mid: CGFloat = 20
         let gear = iconButton("gearshape", #selector(showSettings(_:)), tip: L("settings"))
-        gear.setFrameOrigin(NSPoint(x: refresh.frame.minX - 32, y: (mid - gear.frame.height / 2).rounded()))
+        gear.setFrameOrigin(NSPoint(x: kPanelWidth - 18 - 26,
+                                    y: (mid - gear.frame.height / 2).rounded()))
         v.addSubview(gear)
         return v
     }
@@ -842,6 +1569,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // 齿轮设置:菜单栏显示哪几家 · 语言 · 开机自启
     @objc func showSettings(_ sender: NSButton) {
         let menu = NSMenu()
+
+        // 登录入口常驻齿轮菜单:token 失效时面板里的按钮不一定醒目,
+        // 这里保证任何状态下都能找到重新登录的地方
+        let loginItem = NSMenuItem(title: Claude.loggedIn ? L("reauth_claude_menu") : L("login_claude_menu"),
+                                   action: #selector(loginClaude), keyEquivalent: "")
+        loginItem.target = self
+        menu.addItem(loginItem)
+        menu.addItem(.separator())
 
         let header = NSMenuItem(title: L("menubar_section"), action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -874,6 +1609,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         langItem.submenu = langMenu
         menu.addItem(langItem)
 
+        // 统计刷新频率
+        let ivItem = NSMenuItem(title: L("scan_interval"), action: nil, keyEquivalent: "")
+        let ivMenu = NSMenu()
+        for i in ScanInterval.allCases {
+            let it = NSMenuItem(title: i.label, action: #selector(scanIntervalChanged(_:)),
+                                keyEquivalent: "")
+            it.target = self
+            it.representedObject = i.rawValue
+            it.state = (i == currentScanInterval) ? .on : .off
+            ivMenu.addItem(it)
+        }
+        ivItem.submenu = ivMenu
+        menu.addItem(ivItem)
+
         // 开机自启
         let auto = NSMenuItem(title: L("autostart_tip"), action: #selector(toggleLaunchAtLogin),
                               keyEquivalent: "")
@@ -894,6 +1643,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let name = sender.representedObject as? String else { return }
         MenuBarPrefs.toggle(name, all: allProviderNames)
         updateTitle()
+        relayoutIfVisible()      // 面板也要跟着增删
+        refresh(force: false)     // 刚勾选回来的服务商可能还没有数据
     }
 
     @objc func langChanged(_ sender: NSMenuItem) {
@@ -955,9 +1706,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // 首次运行默认开启;之后完全尊重用户在设置里的选择
     func setUpLaunchAtLoginDefault() {
         let key = "AutoStartInitialized"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        if !launchAgentInstalled() { installLaunchAgent() }
+        if !UserDefaults.standard.bool(forKey: key) {
+            UserDefaults.standard.set(true, forKey: key)
+            if !launchAgentInstalled() { installLaunchAgent() }
+        }
+        repairLaunchAgentPathIfNeeded()
+    }
+
+    // plist 里存的是绝对路径,App 一旦被移动就会失效。
+    // 每次启动时比对一次,不一致就用当前路径重写。
+    func repairLaunchAgentPathIfNeeded() {
+        guard launchAgentInstalled(),
+              let data = FileManager.default.contents(atPath: agentPlistPath),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil)
+                            as? [String: Any],
+              let recorded = (plist["ProgramArguments"] as? [String])?.first
+        else { return }
+        let actual = Bundle.main.executablePath ?? CommandLine.arguments[0]
+        guard recorded != actual else { return }
+        installLaunchAgent()
     }
 
     @objc func toggleLaunchAtLogin() {

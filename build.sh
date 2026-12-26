@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 SRC="$(pwd)"
 
 APP="AIUsageBar.app"
-VERSION="1.1.1"
+VERSION="1.1.2"
 
 # 生成图标(仅首次;想换设计就先删掉 AppIcon.icns,可选 variant 1/2/3)
 if [ ! -f AppIcon.icns ]; then

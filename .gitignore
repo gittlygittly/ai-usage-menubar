@@ -6,3 +6,6 @@ icon_1024.png
 *.zip
 *.tmp
 .DS_Store
+
+# 本地开发配置(可能含绝对路径)
+.claude/

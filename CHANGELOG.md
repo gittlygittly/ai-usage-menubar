@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 本项目的所有重要变更都记录在此。
 
+## [1.1.2] - 2026-08-07
+
+### Changed / 变更
+
+- **Warning colors kick in earlier.** Progress bars and percentages now turn amber below 40% remaining (was 50%) and red below 10% (was 20%), so a window reads as healthy for longer and only shouts when it's genuinely close to exhausted.
+  **警示配色的触发点提前。** 进度条与百分比现在在剩余低于 40% 时转为橙黄(此前是 50%)、低于 10% 时转为红色(此前是 20%),使额度充裕的状态维持更久,只有真正快用尽时才发出强提醒。
+
+---
+
 ## [1.1.1] - 2026-08-07
 
 ### Changed / 变更

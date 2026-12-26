@@ -12,7 +12,7 @@ A tiny macOS menu bar app that shows how much of your AI subscription quota is l
 
 - Remaining quota always visible in the menu bar: `✳87%  ⬡92%` (✳ Claude · ⬡ Codex)
 - **Pick which providers show in the menu bar** (⚙️ Settings) — the panel always shows all of them
-- Click for a **liquid-glass panel**: a color-coded progress bar per limit window, percentage used, reset time, and plan badge
+- Click for a **liquid-glass panel**: a progress bar per limit window colored by what's left (green ≥40%, amber ≥10%, red below 10%), percentage used, reset time, and plan badge
 - **Trilingual UI**: English / 中文 / Español
 - No background polling — data is fetched at launch and when you open the panel, cached for 4 minutes to avoid rate limits
 - Automatic dark / light mode adaptation
@@ -83,7 +83,7 @@ macOS 菜单栏小工具,用毛玻璃面板显示 AI 订阅还剩多少额度 �
 
 - 菜单栏常驻显示剩余额度:`✳87%  ⬡92%`(✳ Claude · ⬡ Codex)
 - **可选择菜单栏显示哪几家**(⚙️ 设置里勾选),面板内始终展示全部
-- 点击弹出**毛玻璃面板**:各限额窗口的彩色进度条、已用百分比、重置时间、套餐徽章
+- 点击弹出**毛玻璃面板**:各限额窗口的进度条按剩余量着色(绿 ≥40%、橙黄 ≥10%、红 <10%),并显示已用百分比、重置时间、套餐徽章
 - **界面语言可切换**:English / 中文 / Español
 - 无后台轮询:启动时拉一次,点开面板时才刷新(4 分钟内用缓存,防限流)
 - 深色 / 浅色模式自动适配
