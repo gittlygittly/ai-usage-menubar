@@ -79,6 +79,10 @@ MIT
 
 macOS 菜单栏小工具,用毛玻璃面板显示 AI 订阅还剩多少额度 —— 支持 Claude 与 Codex。零依赖,纯 Swift,单文件。
 
+<img src="docs/icon.png" width="120" alt="图标">
+
+<img src="docs/panel-zh.png" width="380" alt="面板截图">
+
 ## 功能
 
 - 菜单栏常驻显示剩余额度:`✳87%  ⬡92%`(✳ Claude · ⬡ Codex),每家显示剩得最少的那个限额,鼠标悬停可看是哪一个
@@ -149,6 +153,10 @@ MIT
 [English](#aiusagebar) · [中文](#中文) · **Español**
 
 Una pequeña app para la barra de menús de macOS que muestra cuánta cuota te queda en tus suscripciones de IA (Claude y Codex) en un panel de vidrio translúcido. Sin dependencias, Swift puro, un solo archivo.
+
+<img src="docs/icon.png" width="120" alt="icono">
+
+<img src="docs/panel-es.png" width="380" alt="captura del panel">
 
 ## Funciones
 
