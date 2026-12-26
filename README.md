@@ -1,6 +1,6 @@
 # AIUsageBar
 
-**English** · [中文](#中文)
+**English** · [中文](#中文) · [Español](#español)
 
 A tiny macOS menu bar app that shows how much of your AI subscription quota is left — Claude and Codex — in a liquid-glass panel. Zero dependencies, pure Swift, single file.
 
@@ -75,7 +75,7 @@ MIT
 
 # 中文
 
-[English](#aiusagebar) · **中文**
+[English](#aiusagebar) · **中文** · [Español](#español)
 
 macOS 菜单栏小工具,用毛玻璃面板显示 AI 订阅还剩多少额度 —— 支持 Claude 与 Codex。零依赖,纯 Swift,单文件。
 
@@ -139,5 +139,76 @@ build.sh         编译打包脚本
 ```
 
 ## 许可证
+
+MIT
+
+---
+
+# Español
+
+[English](#aiusagebar) · [中文](#中文) · **Español**
+
+Una pequeña app para la barra de menús de macOS que muestra cuánta cuota te queda en tus suscripciones de IA (Claude y Codex) en un panel de vidrio translúcido. Sin dependencias, Swift puro, un solo archivo.
+
+## Funciones
+
+- Cuota restante siempre visible en la barra de menús: `✳87%  ⬡92%` (✳ Claude · ⬡ Codex). Cada servicio muestra su límite más ajustado; pasa el cursor para ver cuál es
+- **Elige qué servicios aparecen en la barra de menús** (⚙️ Ajustes); el panel siempre los muestra todos
+- Haz clic para abrir un **panel de vidrio translúcido**: un indicador circular por cada límite, con color según lo que queda (verde ≥40 %, ámbar ≥10 %, rojo por debajo del 10 %), la cuenta atrás o la hora del reinicio y la etiqueta del plan. Pasa el cursor por un indicador para ver el porcentaje usado y la hora exacta de reinicio
+- **Interfaz en tres idiomas**: English / 中文 / Español
+- Se actualiza cada 10 minutos, al reactivar el Mac, al recuperar la red y al abrir el panel (con caché de 4 minutos para evitar los límites de peticiones). El número se vuelve gris si no se ha podido actualizar en 30 minutos
+- Adaptación automática al modo claro / oscuro
+- Inicio automático al iniciar sesión (activado por defecto; se desactiva en ⚙️ Ajustes)
+
+El menú ⚙️ Ajustes reúne todas las opciones: servicios visibles en la barra de menús · idioma · inicio automático · salir.
+
+Historial de versiones: [CHANGELOG.md](CHANGELOG.md) (en inglés y chino)
+
+## Servicios compatibles
+
+| Servicio | Credenciales | Endpoint |
+|---|---|---|
+| Claude | Inicio de sesión OAuth (PKCE) propio, guardado en `~/Library/Application Support/AIUsageBar/claude.json` | `api.anthropic.com/api/oauth/usage` |
+| Codex (ChatGPT) | `~/.codex/auth.json` (requiere Codex CLI con la sesión iniciada) | `chatgpt.com/backend-api/wham/usage` |
+
+- **No usa el Llavero**, así que nunca verás avisos del llavero
+- El inicio de sesión en Claude usa la página oficial de OAuth con un callback local (`localhost:54545`, el mismo mecanismo que `claude login`). No hay que copiar ni pegar nada, y es totalmente independiente de la sesión de Claude Code CLI
+- Los tokens se renuevan automáticamente; tus datos nunca salen de tu Mac: la app solo se comunica con las API oficiales
+- Codex se oculta automáticamente si no está instalado
+
+## Descarga
+
+Descarga `AIUsageBar-vX.Y.Z.zip` desde [Releases](../../releases/latest), descomprímelo y arrastra `AIUsageBar.app` a la carpeta Aplicaciones. Es un binario universal: nativo en Apple Silicon e Intel.
+
+⚠️ La app no está notarizada por Apple, así que Gatekeeper bloquea la primera apertura con un mensaje de que no se puede abrir. Es normal en el software de código abierto sin firmar. Para abrirla:
+
+**Clic derecho** en `AIUsageBar.app` → **Abrir** → **Abrir** de nuevo en el diálogo. Solo una vez; después basta con el doble clic habitual.
+
+(Si sigue bloqueada, abre Ajustes del Sistema → Privacidad y seguridad y pulsa «Abrir igualmente» cerca del final.)
+
+¿Prefieres no fiarte de un binario precompilado? Compílala desde el código fuente, como se explica a continuación.
+
+## Compilar y ejecutar
+
+Requiere Xcode (o las Command Line Tools).
+
+```bash
+./build.sh
+open AIUsageBar.app
+```
+
+La primera vez, haz clic en «Iniciar sesión en Claude» en el panel; el navegador se encarga del resto.
+
+`build.sh` genera un binario universal arm64 + x86_64. El icono se genera por código con `gen_icon.swift`, que crea `AppIcon.icns` en la primera compilación.
+
+## Estructura
+
+```
+main.swift       Todo el código (fuentes de datos + OAuth + interfaz + i18n)
+gen_icon.swift   Generación del icono por código
+build.sh         Compilación y empaquetado
+```
+
+## Licencia
 
 MIT
